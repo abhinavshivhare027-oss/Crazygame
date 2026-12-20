@@ -1,1 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Neon Lane Racer</title>
+  <script src="https://crazygames.com"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #090b10;
+      color: #fff;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    #gameWrapper {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 480px;
+      background: #111622;
+      box-shadow: 0 0 40px rgba(0, 240, 255, 0.15);
+      overflow: hidden;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    #hud {
+      position: absolute;
+      top: 14px; left: 14px; right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 5;
+      pointer-events: none;
+    }
+    .badge {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      padding: 8px 14px;
+      border-radius: 20px;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    #muteBtn {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      color: #fff;
+      width: 40px; height: 40px;
+      border-radius: 50%;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(7, 10, 18, 0.86);
+      backdrop-filter: blur(4px);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 24px;
+      z-index: 10;
+    }
+    #overlay h1 {
+      font-size: 32px;
+      color: #38bdf8;
+      text-shadow: 0 0 15px rgba(56, 189, 248, 0.6);
+      margin-bottom: 10px;
+    }
+    #overlay p {
+      font-size: 15px;
+      color: #cbd5e1;
+      margin-bottom: 22px;
+      line-height: 1.5;
+    }
+    .btn {
+      width: 240px;
+      padding: 14px 20px;
+      margin: 7px 0;
+      border: none;
+      border-radius: 30px;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #38bdf8); color: #041019; }
+    .btn-reward { background: linear-gradient(135deg, #f59e0b, #fbbf24); color: #1f1300; display: none; }
+    #controlsHint {
+      position: absolute;
+      bottom: 16px;
+      width: 100%;
+      text-align: center;
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.45);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameWrapper">
+    <div id="hud">
+      <div class="badge">SCORE: <span id="scoreVal">0</span></div>
+      <div class="badge">BEST: <span id="bestVal">0</span></div>
+      <button id="muteBtn" title="Toggle Sound">🔊</button>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+    <div id="controlsHint">← → Arrow Keys or Tap Left / Right Side</div>
+    <div id="overlay">
+      <h1 id="menuTitle">NEON LANE RACER</h1>
+      <p id="menuDesc">Dodge oncoming traffic, grab golden coins, and survive as speed increases!</p>
+      <button id="reviveBtn" class="btn btn-reward">🎬 Watch Ad to Continue</button>
+      <button id="playBtn" class="btn btn-primary">PLAY NOW</button>
+    </div>
+  </div>
+
+  <script>
+    window.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+    window.addEventListener("keydown", (e) => {
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
+    });
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const playBtn = document.getElementById("playBtn");
+    const reviveBtn = document.getElementById("reviveBtn");
+    const muteBtn = document.getElementById("muteBtn");
+    const scoreVal = document.getElementById("scoreVal");
+    const bestVal = document.getElementById("bestVal");
+    const menuTitle = document.getElementById("menuTitle");
+    const menuDesc = document.getElementById("menuDesc");
+
+    let sdkReady = false, isMuted = false, adPlaying = false, gameRunning = false, reviveUsed = false, gamesPlayedCount = 0;
+
+    async function initSDK() {
+      try {
+        if (window.CrazyGames && window.CrazyGames.SDK) {
+          window.CrazyGames.SDK.game.loadingStart();
+          await window.CrazyGames.SDK.init();
+          sdkReady = true;
+          window.CrazyGames.SDK.game.loadingStop();
+        }
+      } catch (err) {}
+    }
+    initSDK();
+
+    function notifyGameplayStart() { if (sdkReady) try { window.CrazyGames.SDK.game.gameplayStart(); } catch (e) {} }
+    function notifyGameplayStop() { if (sdkReady) try { window.CrazyGames.SDK.game.gameplayStop(); } catch (e) {} }
+    function triggerHappyTime() { if (sdkReady) try { window.CrazyGames.SDK.game.happytime(); } catch (e) {} }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+
+    function playTone(freq, type, duration, vol = 0.12) {
+      if (isMuted || adPlaying) return;
+      if (!audioCtx) audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    muteBtn.addEventListener("click", () => {
+      isMuted = !isMuted;
+      muteBtn.textContent = isMuted ? "🔇" : "🔊";
+    });
+
+    let W, H, laneWidth;
+    function resize() {
+      W = canvas.width = canvas.parentElement.clientWidth;
+      H = canvas.height = canvas.parentElement.clientHeight;
+      laneWidth = W / 3;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+
+    let score = 0, bestScore = parseInt(localStorage.getItem("nlr_best") || "0", 10);
+    bestVal.textContent = bestScore;
+    let speed = 6, roadOffset = 0, frame = 0, enemies = [], coins = [], particles = [];
+
+    const player = { lane: 1, x: 0, y: 0, w: 44, h: 76, shield: false };
+
+    function getLaneCenter(lane) { return lane * laneWidth + laneWidth / 2; }
+    function moveLeft() { if (gameRunning && !adPlaying && player.lane > 0) { player.lane--; playTone(320, "sine", 0.08, 0.08); } }
+    function moveRight() { if (gameRunning && !adPlaying && player.lane < 2) { player.lane++; playTone(380, "sine", 0.08, 0.08); } }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") moveLeft();
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") moveRight();
+    });
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      const touchX = e.touches[0].clientX - canvas.getBoundingClientRect().left;
+      if (touchX < W / 2) moveLeft(); else moveRight();
+    }, { passive: false });
+    canvas.addEventListener("mousedown", (e) => {
+      const clickX = e.clientX - canvas.getBoundingClientRect().left;
+      if (clickX < W / 2) moveLeft(); else moveRight();
+    });
+
+    function createExplosion(x, y, color) {
+      for (let i = 0; i < 18; i++) {
+        particles.push({ x, y, vx: (Math.random() - 0.5) * 8, vy: (Math.random() - 0.5) * 8, life: 1, color });
+      }
+    }
+
+    function startNewGame() {
+      score = 0; speed = 6.2; frame = 0; enemies = []; coins = []; particles = []; reviveUsed = false;
+      player.lane = 1; player.x = getLaneCenter(1); player.y = H - 120; player.shield = false;
+      scoreVal.textContent = "0";
+      overlay.style.display = "none";
+      gameRunning = true;
+      notifyGameplayStart();
+      requestAnimationFrame(gameLoop);
+    }
+
+    function revivePlayer() {
+      reviveUsed = true; enemies = []; player.shield = true;
+      overlay.style.display = "none";
+      gameRunning = true;
+      notifyGameplayStart();
+      requestAnimationFrame(gameLoop);
+    }
+
+    function triggerGameOver() {
+      gameRunning = false;
+      notifyGameplayStop();
+      playTone(130, "sawtooth", 0.35, 0.18);
+      createExplosion(player.x, player.y, "#ef4444");
+
+      let newHigh = false;
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem("nlr_best", bestScore);
+        bestVal.textContent = bestScore;
+        newHigh = true;
+        triggerHappyTime();
+      }
+
+      menuTitle.textContent = newHigh ? "🏆 NEW RECORD!" : "CRASHED!";
+      menuDesc.innerHTML = `Final Score: <b>${score}</b> &nbsp;|&nbsp; Best: <b>${bestScore}</b>`;
+      reviveBtn.style.display = !reviveUsed && score >= 5 ? "inline-block" : "none";
+      playBtn.textContent = "PLAY AGAIN";
+      overlay.style.display = "flex";
+
+      gamesPlayedCount++;
+      if (sdkReady && gamesPlayedCount % 3 === 0) {
+        try {
+          window.CrazyGames.SDK.ad.requestAd("midgame", {
+            adStarted: () => { adPlaying = true; },
+            adFinished: () => { adPlaying = false; },
+            adError: () => { adPlaying = false; }
+          });
+        } catch (e) {}
+      }
+    }
+
+    playBtn.addEventListener("click", startNewGame);
+    reviveBtn.addEventListener("click", () => {
+      if (!sdkReady) { revivePlayer(); return; }
+      try {
+        window.CrazyGames.SDK.ad.requestAd("rewarded", {
+          adStarted: () => { adPlaying = true; },
+          adFinished: () => { adPlaying = false; revivePlayer(); },
 
